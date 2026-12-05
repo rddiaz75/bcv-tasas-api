@@ -32,8 +32,8 @@ async def auto_update_rates() -> None:
     logger.info("Ejecutando actualización automática programada del BCV...")
     rates = await fetch_bcv_rates()
     if rates:
-        usd, eur = rates
-        timestamp = now_caracas_iso()
+        usd, eur, fecha_valor = rates
+        timestamp = fecha_valor or now_caracas_iso()
         save_rate(usd, eur, timestamp)
         logger.info("Tasa actualizada -> USD: %.4f | EUR: %.4f (%s)", usd, eur, timestamp)
     else:
@@ -48,8 +48,8 @@ async def lifespan(_app: FastAPI):
     if get_latest_rate() is None:
         initial_rates = await fetch_bcv_rates()
         if initial_rates:
-            usd, eur = initial_rates
-            save_rate(usd, eur, now_caracas_iso())
+            usd, eur, fecha_valor = initial_rates
+            save_rate(usd, eur, fecha_valor or now_caracas_iso())
             logger.info("Tasa inicial cargada -> USD: %.4f | EUR: %.4f", usd, eur)
 
     # Actualización automática cada 10 minutos de 4:00 PM a 5:50 PM (America/Caracas)
@@ -96,8 +96,10 @@ def _format_ve_number(value: float) -> str:
 
 
 def _format_ve_datetime(iso_str: str) -> str:
-    """Formatea fecha ISO 8601 a DD/MM/YYYY HH:MM."""
+    """Formatea fecha ISO 8601 a DD/MM/YYYY (o con hora si aplica)."""
     dt = datetime.fromisoformat(iso_str)
+    if dt.hour == 0 and dt.minute == 0 and dt.second == 0:
+        return dt.strftime("%d/%m/%Y")
     return dt.strftime("%d/%m/%Y %I:%M %p")
 
 
@@ -400,8 +402,8 @@ async def refresh_rates():
     rates = await fetch_bcv_rates()
     if rates is None:
         raise HTTPException(status_code=503, detail="No se pudo consultar el portal del BCV")
-    usd, eur = rates
-    timestamp = now_caracas_iso()
+    usd, eur, fecha_valor = rates
+    timestamp = fecha_valor or now_caracas_iso()
     save_rate(usd, eur, timestamp)
     return {"fecha_hora": timestamp, "usd": usd, "eur": eur}
 

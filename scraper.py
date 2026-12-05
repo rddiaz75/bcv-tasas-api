@@ -40,9 +40,20 @@ def _extract_currency_value(soup: BeautifulSoup, element_id: str) -> float:
     return parse_bcv_number(raw_text)
 
 
-async def fetch_bcv_rates() -> Optional[tuple[float, float]]:
+def _extract_fecha_valor(soup: BeautifulSoup) -> Optional[str]:
+    """Extrae la Fecha Valor ISO 8601 del BCV (ej. '2026-12-07T00:00:00-04:00')."""
+    span = soup.select_one("span.date-display-single")
+    if span is None:
+        return None
+    content = span.get("content")
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    return None
+
+
+async def fetch_bcv_rates() -> Optional[tuple[float, float, Optional[str]]]:
     """
-    Consulta el portal del BCV y retorna (usd, eur).
+    Consulta el portal del BCV y retorna (usd, eur, fecha_valor_iso).
     Maneja errores SSL, timeouts y errores de parseo sin detener el servidor.
     """
     try:
@@ -58,7 +69,8 @@ async def fetch_bcv_rates() -> Optional[tuple[float, float]]:
         soup = BeautifulSoup(response.text, "html.parser")
         usd = _extract_currency_value(soup, "dolar")
         eur = _extract_currency_value(soup, "euro")
-        return usd, eur
+        fecha_valor = _extract_fecha_valor(soup)
+        return usd, eur, fecha_valor
     except httpx.TimeoutException:
         logger.warning("Timeout al consultar %s tras %.1fs", BCV_URL, BCV_TIMEOUT)
     except httpx.HTTPError as exc:
