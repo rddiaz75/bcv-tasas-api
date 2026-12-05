@@ -371,14 +371,221 @@ def read_root():
   <nav class="toolbar">
     <button type="button" onclick="actualizarAhora()">Actualizar ahora</button>
     <button type="button" class="sec" onclick="window.print()">Imprimir cartel</button>
+    <a href="/historial" class="sec">Historial</a>
     <a href="/api/tasas/actual" class="sec">JSON Actual</a>
-    <a href="/api/tasas/historial" class="sec">Historial</a>
     <a href="/docs" class="sec">API Docs</a>
   </nav>
 
   <script>
     async function actualizarAhora() {{
       const btn = document.querySelector('.toolbar button');
+      btn.disabled = true;
+      btn.textContent = 'Actualizando...';
+      try {{
+        const res = await fetch('/api/tasas/actualizar');
+        if (res.ok) location.reload();
+        else alert('No se pudo consultar el BCV en este momento.');
+      }} finally {{
+        btn.disabled = false;
+        btn.textContent = 'Actualizar ahora';
+      }}
+    }}
+  </script>
+</body>
+</html>"""
+    )
+
+
+def _build_svg_chart(records_asc: list[dict]) -> str:
+    """Genera un gráfico SVG ligero con la evolución de USD y EUR."""
+    if not records_asc:
+        return "<p style='color:#64748b'>Sin datos suficientes para graficar.</p>"
+
+    w, h, pad_x, pad_y = 760, 220, 44, 24
+    values = [r["usd"] for r in records_asc] + [r["eur"] for r in records_asc]
+    v_min, v_max = min(values), max(values)
+    span = (v_max - v_min) or 1.0
+    n = len(records_asc)
+
+    def pts(key: str) -> str:
+        coords = []
+        for idx, rec in enumerate(records_asc):
+            x = pad_x + (idx * (w - 2 * pad_x) / (n - 1)) if n > 1 else w / 2
+            y = h - pad_y - ((rec[key] - v_min) / span) * (h - 2 * pad_y)
+            coords.append(f"{x:.1f},{y:.1f}")
+        return " ".join(coords)
+
+    usd_pts = pts("usd")
+    eur_pts = pts("eur")
+    return f"""
+    <svg viewBox="0 0 {w} {h}" style="width:100%;height:auto;display:block">
+      <line x1="{pad_x}" y1="{pad_y}" x2="{w - pad_x}" y2="{pad_y}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
+      <line x1="{pad_x}" y1="{h / 2:.1f}" x2="{w - pad_x}" y2="{h / 2:.1f}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
+      <line x1="{pad_x}" y1="{h - pad_y}" x2="{w - pad_x}" y2="{h - pad_y}" stroke="#e2e8f0"/>
+      <text x="6" y="{pad_y + 4}" font-size="11" fill="#64748b">{_format_ve_number(v_max)}</text>
+      <text x="6" y="{h - pad_y}" font-size="11" fill="#64748b">{_format_ve_number(v_min)}</text>
+      <polyline fill="none" stroke="#1a2b5c" stroke-width="2.5" points="{usd_pts}"/>
+      <polyline fill="none" stroke="#d97706" stroke-width="2.5" points="{eur_pts}"/>
+    </svg>"""
+
+
+@app.get("/historial", response_class=HTMLResponse)
+def read_history_dashboard():
+    """Dashboard visual con KPIs, gráfico SVG y tabla de los últimos 30 registros."""
+    records = get_rate_history(limit=30)
+    latest = records[0] if records else None
+    prev = records[1] if len(records) > 1 else None
+
+    usd_now = _format_ve_number(latest["usd"]) if latest else "--"
+    eur_now = _format_ve_number(latest["eur"]) if latest else "--"
+    fecha_now = _format_ve_datetime(latest["fecha_hora"]) if latest else "--"
+
+    def _delta_text(key: str) -> str:
+        if not latest or not prev:
+            return "Sin variación previa"
+        diff = latest[key] - prev[key]
+        sign = "+" if diff > 0 else ""
+        return f"{sign}{_format_ve_number(diff)} Bs. vs anterior"
+
+    chart_svg = _build_svg_chart(list(reversed(records)))
+    rows_html = "".join(
+        f"<tr>"
+        f"<td>{_format_ve_datetime(r['fecha_hora'])}</td>"
+        f"<td class='num'>{_format_ve_number(r['usd'])}</td>"
+        f"<td class='num'>{_format_ve_number(r['eur'])}</td>"
+        f"<td class='mono'>{r['fecha_hora']}</td>"
+        f"</tr>"
+        for r in records
+    ) or "<tr><td colspan='4' style='text-align:center;color:#64748b'>Sin registros todavía</td></tr>"
+
+    return HTMLResponse(
+        f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard Historial BCV</title>
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 24px 16px;
+    }}
+    .wrap {{ max-width: 920px; margin: 0 auto; }}
+    .topbar {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }}
+    .topbar h1 {{ font-size: 22px; color: #1a2b5c; }}
+    .actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+    .btn {{
+      background: #1a2b5c;
+      color: #fff;
+      border: 1px solid #1a2b5c;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }}
+    .btn.sec {{ background: #fff; color: #1a2b5c; }}
+    .kpis {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }}
+    .card {{
+      background: #fff;
+      border-radius: 8px;
+      padding: 16px 18px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }}
+    .card .lbl {{ font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; }}
+    .card .val {{ font-size: 24px; font-weight: 800; color: #1a2b5c; margin: 4px 0; }}
+    .card .sub {{ font-size: 12px; color: #475569; }}
+    .chart-head {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }}
+    .legend {{ display: flex; gap: 14px; font-size: 12px; font-weight: 600; }}
+    .dot-usd {{ color: #1a2b5c; }}
+    .dot-eur {{ color: #d97706; }}
+    table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }}
+    th, td {{ padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }}
+    th {{ font-size: 12px; text-transform: uppercase; color: #64748b; }}
+    td.num {{ font-weight: 700; font-variant-numeric: tabular-nums; }}
+    td.mono {{ font-family: ui-monospace, monospace; font-size: 12px; color: #64748b; }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Dashboard Historial BCV</h1>
+      <div class="actions">
+        <a href="/" class="btn sec">Cartel SUNDDE</a>
+        <button type="button" class="btn" onclick="actualizarAhora()">Actualizar ahora</button>
+        <a href="/api/tasas/historial" class="btn sec">JSON Historial</a>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="card">
+        <div class="lbl">Dólar (Bs. / USD)</div>
+        <div class="val">{usd_now}</div>
+        <div class="sub">{_delta_text("usd")}</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Euro (Bs. / EUR)</div>
+        <div class="val">{eur_now}</div>
+        <div class="sub">{_delta_text("eur")}</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Fecha Valor BCV</div>
+        <div class="val" style="font-size:20px">{fecha_now}</div>
+        <div class="sub">{len(records)} registro(s) en historial</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:18px">
+      <div class="chart-head">
+        <strong>Tendencia (últimos {len(records)} registros)</strong>
+        <div class="legend">
+          <span class="dot-usd">&#9632; USD</span>
+          <span class="dot-eur">&#9632; EUR</span>
+        </div>
+      </div>
+      {chart_svg}
+    </section>
+
+    <section class="card" style="overflow-x:auto">
+      <strong>Registros recientes</strong>
+      <table>
+        <thead>
+          <tr>
+            <th>Fecha Valor</th>
+            <th>Bs. / USD</th>
+            <th>Bs. / EUR</th>
+            <th>ISO 8601</th>
+          </tr>
+        </thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    async function actualizarAhora() {{
+      const btn = document.querySelector('button.btn');
       btn.disabled = true;
       btn.textContent = 'Actualizando...';
       try {{
