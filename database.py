@@ -4,7 +4,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
 
-DB_PATH = os.getenv("DB_PATH", "tasas.db")
+_DEFAULT_DB = "/tmp/tasas.db" if os.getenv("VERCEL") else "tasas.db"
+DB_PATH = os.getenv("DB_PATH", _DEFAULT_DB)
 
 
 @contextmanager
