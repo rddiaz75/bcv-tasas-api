@@ -44,8 +44,10 @@ async def auto_update_rates() -> None:
 async def lifespan(_app: FastAPI):
     init_db()
 
-    # Si la base de datos está vacía al iniciar, intenta cargar una tasa inicial.
-    if get_latest_rate() is None:
+    # Si la base está vacía o no tiene registro del día actual, consulta el BCV al iniciar.
+    latest = get_latest_rate()
+    today_ve = datetime.now(CARACAS_TZ).date().isoformat()
+    if latest is None or latest["fecha_hora"][:10] < today_ve:
         initial_rates = await fetch_bcv_rates()
         if initial_rates:
             usd, eur, fecha_valor = initial_rates
